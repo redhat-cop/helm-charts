@@ -12,13 +12,13 @@ installPlanApproverAndVerifyJobsExtraEnv:
 operatorGroups:
 - name: argocd-operator-2
   createNamespace: true
-  targetOwnNamespace: true
+  targetOwnNamespace: false
   otherTargetNamespaces:
 
 operators:
 - name: argocd-operator
   channel: alpha
-  csv: argocd-operator.v0.6.0
+  csv: argocd-operator.v0.16.0
   installPlanApproval: Manual
   source: operatorhubio-catalog
   sourceNamespace: olm

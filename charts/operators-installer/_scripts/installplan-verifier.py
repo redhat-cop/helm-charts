@@ -71,12 +71,14 @@ if subscription_uid:
     if target_installplan:
         print(f"\t- Found InstallPlan: {target_installplan.model.metadata.name}")
 
-        installplan_installed = installplan_utils.verify_installplan_and_csv_installed(
-            target_installplan,
-            1,
-            1,
+        installplan_installed, csvs_installed = (
+            installplan_utils.verify_installplan_and_csv_installed(
+                target_installplan,
+                INSTALLPLAN_RETRIES if INSTALLPLAN_WAIT_LOOP_INSIDE_JOB else 1,
+                1,
+            )
         )
-        if installplan_installed:
+        if installplan_installed and csvs_installed:
             installplan_utils.success_and_exit(
                 f"InstallPlan ({target_installplan.model.metadata.name}) installed"
             )
