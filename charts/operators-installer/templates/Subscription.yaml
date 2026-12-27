@@ -10,6 +10,10 @@ metadata:
     {{- include "operators-installer.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-40"
+    {{- if .upgradeChain }}
+    # read by the approver. With the revision Helm also writes it when csv goes back after a failed upgrade
+    operators-installer/upgrade-chain: "{{ $.Release.Revision }},{{ .csv }},{{ .upgradeChain | join "," }}"
+    {{- end }}
 spec:
   channel: "{{ .channel }}"
   {{- if .config }}

@@ -1,0 +1,28 @@
+approveManualInstallPlanViaHook: true
+
+installPlanApproverAndVerifyJobsImage: quay.io/openshift/origin-cli:4.15
+
+operatorGroups:
+- name: external-secrets-operator
+  createNamespace: true
+  targetOwnNamespace: false
+  otherTargetNamespaces:
+
+# the test changes csv and upgradeChain with --set
+operators:
+  eso:
+    name: external-secrets-operator
+    channel: stable
+    csv: external-secrets-operator.v0.10.5
+    installPlanApproval: Manual
+    source: operatorhubio-catalog
+    sourceNamespace: olm
+    namespace: external-secrets-operator
+    installPlanApproverWaitLoopInsideJob: true
+    installPlanApproverRetries: 60
+    installPlanApproverActiveDeadlineSeconds: 600
+    installPlanVerifierActiveDeadlineSeconds: 1200
+    upgradeChain:
+    - external-secrets-operator.v0.10.5
+    - external-secrets-operator.v0.10.6
+    - external-secrets-operator.v0.10.7

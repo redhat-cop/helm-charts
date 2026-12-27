@@ -4,6 +4,7 @@ Installs a given list of operators either using Automatic or Manual InstallPlans
 
 - [Purpose](#purpose)
 - [Configuration](#configuration)
+- [Upgrade Chains](#upgrade-chains)
 - [Warnings](#warnings)
   * [Can not install / upgrade different operators in same namespace independently](#can-not-install--upgrade-different-operators-in-same-namespace-independently)
   * [ArgoCD / Red Hat OpenShift GitOps Sync Status and Health Checks](#argocd--red-hat-openshift-gitops-sync-status-and-health-checks)
@@ -38,6 +39,7 @@ For all of the Subscription parameters see
 | operators[].automaticIntermediateManualUpgrades | `false`     |           | If `true` and `installPlanApproval` is `Manual` and there are required intermediate upgrades between the currently installed `csv` and the specified `csv`, automatically inclemently install those intermediate versions until reaching the specified `csv`. If `false` and there are required intermediate upgrades then chart will fail.
 | operators[].automaticIntermediateManualUpgradesIncrementalInstallBackoffLimit   | `10` | No | When `automaticIntermediateManualUpgrades` is `true`, the number of retries for installing and then then verifying each incremental install
 | operators[].automaticIntermediateManualUpgradesIncrementalInstallDelayIncrement | `5`  | No | When `automaticIntermediateManualUpgrades` is `true`, the delay increment to scale by attempts to wait between each retry of installing or  verifying each incremental install
+| operators[].upgradeChain                     | `[]`          | No        | Ordered list of CSVs. When set, the InstallPlan for `csv` is only approved if `csv` comes right after the installed CSV in this list. Requires `installPlanApproval: Manual` and replaces `automaticIntermediateManualUpgrades`. See [Upgrade Chains](#upgrade-chains).
 | operatorGroups                               | `[]`          | No        | Optional list of configuration for OperatorGroups. If this is not supplied then it is assumed OperatorGroups are already in place in the selected `operators[].namespace`s.
 | operatorGroups[].name                        | `.Release.Namespace` | No | Name of the OperatorGroup & Namespace the OperatorGroup will be placed in.
 | operatorGroups[].createNamespace             | `false`       | No        | If `true` create the Namespace of the same name of the OperatorGroup. If `false` assumed the Namespace is already in place.
@@ -54,6 +56,34 @@ For all of the Subscription parameters see
 | pythonExtraIndexURL                          | https://pypi.org/simple/ | No | If `installRequiredPythonLibraries` is `true` then use this python extra index to pull required library dependencies
 | commonLabels                                 | `{}`          | No        | Common labels to add to all chart created resources. Implements the same idea from Kustomize for this chart.
 | global.commonLabels                          | `{}`          | No        | Common labels coming from global values to add to all chart created resources. Implements the same idea from Kustomize for this chart.
+
+## Upgrade Chains
+
+With `upgradeChain` an operator is only upgraded in the order you list, one step for each change of `csv`. Use it when every version has to be validated before the next one, for example because of CRD or data migrations.
+
+```yaml
+operators:
+- channel: stable
+  installPlanApproval: Manual
+  name: external-secrets-operator
+  source: community-operators
+  sourceNamespace: openshift-marketplace
+  csv: external-secrets-operator.v0.10.6
+  upgradeChain:
+  - external-secrets-operator.v0.10.5
+  - external-secrets-operator.v0.10.6
+  - external-secrets-operator.v0.10.7   # planned, installed once csv is changed to it
+```
+
+- The list has to contain the installed CSV and `csv`. A first install may start anywhere in the list.
+- Any other step (a skipped version, a step back, an installed CSV that is not in the list) fails the approver Job, and the log names the next allowed step. The Job does not retry it, which needs Kubernetes 1.26 / OpenShift 4.13 or later (`podFailurePolicy`).
+- A step is only approved once the installed CSV has the phase `Succeeded`, until then the Job retries. The trade-off: an installed version that never gets there also blocks the upgrade that might repair it. In that case approve the next InstallPlan by hand; OLM carries it out once the installed CSV has failed.
+- CSV names are only compared with the list, versions are never parsed. So it also works for CSV names that are not semantic versions, for example `v1.2` or `v1.2.3.4`, where `automaticIntermediateManualUpgrades` fails.
+- The chain can refuse an upgrade, it can not make OLM offer one. If the channel goes from A straight to C, there is no InstallPlan for a B in between.
+- If several operators share a namespace, OLM can put their upgrades into one InstallPlan, and approving it for one operator upgrades the others without a look at their `upgradeChain`. See [Can not install / upgrade different operators in same namespace independently](#can-not-install--upgrade-different-operators-in-same-namespace-independently).
+- Before adding `upgradeChain` to an operator that is already installed, delete approver Jobs that are still retrying. They do not know the chain and can approve a later version.
+- Without Helm hooks a failed approver Job is not run again as long as it exists. If neither Helm nor Argo CD (`prune`) removed it when `csv` changed, delete it before you ask for that version again.
+- With Argo CD a running sync blocks the next commit, so to withdraw a step while its approver Job waits, terminate the running sync first.
 
 ## Warnings
 
