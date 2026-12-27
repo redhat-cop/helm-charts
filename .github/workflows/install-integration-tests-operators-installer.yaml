@@ -80,6 +80,93 @@ jobs:
           exit ${helm_exit_status}
         fi
 
+  test-upgrade-chain:
+    runs-on: ubuntu-latest
+    env:
+      TEST_NAMESPACE: 'external-secrets-operator'
+    steps:
+    - name: Checkout 🛎️
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      with:
+        fetch-depth: 0
+
+    # set up kind cluster (using re-usable local composite action)
+    - name: Setup Kind Cluster for Helm Chart Testing 🧰
+      uses: ./.github/actions/setup-kind-cluster-for-helm-chart-testing
+
+    # NOTE: can't use chart-testing because `ct` does not allow for a fixed release so you can't run two different tests that affect the same resources
+    - name: Run integration tests 🧪
+      timeout-minutes: 30
+      run: |
+        upgrade_to() {
+          echo
+          echo "##########################################################################################################"
+          echo "# csv: external-secrets-operator.v$1"
+          echo "##########################################################################################################"
+          helm_exit_status=0
+          helm upgrade --install upgrade-chain charts/operators-installer \
+            --namespace operators-installer-integration-test \
+            --create-namespace \
+            --wait \
+            --values charts/operators-installer/_integration-tests/test-install-operator-upgrade-chain-values.yaml \
+            --set operators.eso.csv=external-secrets-operator.v$1 \
+            --debug --timeout 10m0s "${@:2}" \
+            || helm_exit_status=$?
+
+          # debug logging, can't get the logs of a failed Job
+          ./_test/helm-install-debug-logging.sh ${TEST_NAMESPACE} || true
+        }
+        installed_csv() {
+          kubectl get subscriptions.operators.coreos.com external-secrets-operator --namespace ${TEST_NAMESPACE} --output jsonpath='{.status.installedCSV}'
+        }
+        wait_for_phase() {
+          kubectl wait clusterserviceversions.operators.coreos.com/external-secrets-operator.v0.10.6 --namespace ${TEST_NAMESPACE} --for=jsonpath='{.status.phase}'=$1 --timeout=5m
+        }
+        # asks for 0.10.7 while 0.10.6 does not run, because no node has the label $1. So the approver Job waits
+        ask_too_early() {
+          wait_for_phase Succeeded
+          kubectl delete jobs --all --namespace ${TEST_NAMESPACE}
+          kubectl patch subscriptions.operators.coreos.com external-secrets-operator --namespace ${TEST_NAMESPACE} --type merge \
+            --patch '{"spec":{"config":{"nodeSelector":{"upgrade-chain-test":"'$1'"}}}}'
+          wait_for_phase Installing
+          upgrade_to 0.10.7 --timeout 1m0s
+          waiting_job=$(kubectl get jobs --namespace ${TEST_NAMESPACE} --output name)
+        }
+        # lets 0.10.6 run, now the waiting Job must not approve 0.10.7
+        nothing_approved() {
+          kubectl label nodes --all --overwrite upgrade-chain-test=$1
+          wait_for_phase Succeeded
+          kubectl wait ${waiting_job} --namespace ${TEST_NAMESPACE} --for=condition=Failed --timeout=2m \
+            && kubectl logs --selector job-name=${waiting_job#*/} --namespace ${TEST_NAMESPACE} | grep "nothing approved" \
+            || { echo "ERROR: the waiting approver Job did not notice that $1 was changed"; exit 1; }
+          [ "$(installed_csv)" = external-secrets-operator.v0.10.6 ] || { echo "ERROR: $(installed_csv) is installed"; exit 1; }
+        }
+
+        # first install
+        upgrade_to 0.10.5
+        [ ${helm_exit_status} -eq 0 ] || { echo "ERROR: failed to install helm chart. see above logs"; exit 1; }
+
+        # skips 0.10.6, has to be refused
+        upgrade_to 0.10.7
+        kubectl get jobs --namespace ${TEST_NAMESPACE} --output jsonpath='{.items[*].status.conditions[*].reason}' | grep PodFailurePolicy \
+          || { echo "ERROR: a step that upgradeChain does not allow was not refused"; exit 1; }
+        [ "$(installed_csv)" = external-secrets-operator.v0.10.5 ] || { echo "ERROR: $(installed_csv) is installed"; exit 1; }
+
+        # next step, has to be installed
+        upgrade_to 0.10.6
+        [ ${helm_exit_status} -eq 0 ] || { echo "ERROR: failed to upgrade. see above logs"; exit 1; }
+        [ "$(installed_csv)" = external-secrets-operator.v0.10.6 ] || { echo "ERROR: $(installed_csv) is installed"; exit 1; }
+
+        # a version is added before 0.10.7 while the approver Job of 0.10.7 waits
+        ask_too_early upgradeChain
+        upgrade_to 0.10.7 --set 'operators.eso.upgradeChain={external-secrets-operator.v0.10.6,external-secrets-operator.v0.10.6-1,external-secrets-operator.v0.10.7}'
+        nothing_approved upgradeChain
+
+        # 0.10.7 is withdrawn while its approver Job waits
+        ask_too_early csv
+        upgrade_to 0.10.6 --timeout 1m0s
+        nothing_approved csv
+
   test-approver-job-image-from-authenticated-registry:
     runs-on: ubuntu-latest
     env:

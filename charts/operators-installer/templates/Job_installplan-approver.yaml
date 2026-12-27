@@ -1,4 +1,13 @@
 {{- range .Values.operators }}
+{{- if .upgradeChain }}
+{{- if ne .installPlanApproval "Manual" }}
+{{- fail (printf "operator %s: upgradeChain requires installPlanApproval: Manual" .name) }}
+{{- else if not (has .csv .upgradeChain) }}
+{{- fail (printf "operator %s: csv is not in upgradeChain" .name) }}
+{{- else if ne (len (uniq .upgradeChain)) (len .upgradeChain) }}
+{{- fail (printf "operator %s: upgradeChain lists a CSV more than once" .name) }}
+{{- end }}
+{{- end }}
 {{- if eq .installPlanApproval "Manual" }}
 ---
 # create one installplan-approver job per manual operator
@@ -6,7 +15,12 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "%s-%s" .csv "approver" | trunc -63 | replace "." "-" | trimAll "-" }}
+  {{- /* a Job can not be changed, so a changed upgradeChain needs a new one */}}
+  {{- $approver := "approver" }}
+  {{- if .upgradeChain }}
+  {{- $approver = .upgradeChain | join "," | sha256sum | trunc 8 | printf "approver-%s" }}
+  {{- end }}
+  name: {{ printf "%s-%s" .csv $approver | trunc -63 | replace "." "-" | trimAll "-" }}
   namespace: {{ .namespace | default $.Release.Namespace }}
   labels:
     {{- include "operators-installer.labels" $ | nindent 4 }}
@@ -27,6 +41,16 @@ spec:
   backoffLimit: {{ .installPlanApproverRetries | default 10 }}
   {{- end }}
   activeDeadlineSeconds: {{ .installPlanApproverActiveDeadlineSeconds }}
+  {{- if .upgradeChain }}
+  # do not retry a step that upgradeChain does not allow, see NOT_ALLOWED in installplan-approver.py
+  podFailurePolicy:
+    rules:
+    - action: FailJob
+      onExitCodes:
+        containerName: installplan-approver
+        operator: In
+        values: [3]
+  {{- end }}
   template:
     spec:
       {{- if $.Values.installPlanApproverAndVerifyJobsImagePullSecret }}
@@ -44,7 +68,7 @@ spec:
               source /tmp/venv/bin/activate &&
               python3 -m pip install openshift-client semver==2.13.0 --index-url {{ $.Values.pythonIndexURL }} --extra-index-url {{ $.Values.pythonExtraIndexURL }} &&
               {{- end }}
-              {{- if .automaticIntermediateManualUpgrades }}
+              {{- if and .automaticIntermediateManualUpgrades (not .upgradeChain) }}
               python3 /scripts/installplan-incremental-approver.py
               {{- else }}
               python3 /scripts/installplan-approver.py
@@ -65,7 +89,10 @@ spec:
           value: "{{ .installPlanApproverRetries | default 10 }}"
         - name: INSTALLPLAN_ACTIVE_DEADLINE_SECONDS
           value: "{{ .installPlanApproverActiveDeadlineSeconds | default 0 }}"
-        {{- if .automaticIntermediateManualUpgrades }}
+        {{- if .upgradeChain }}
+        - name: UPGRADE_CHAIN
+          value: "{{ .upgradeChain | join "," }}"
+        {{- else if .automaticIntermediateManualUpgrades }}
         - name: INCREMENTAL_INSTALL_BACKOFF_LIMIT
           value: "{{ .automaticIntermediateManualUpgradesIncrementalInstallBackoffLimit | default 10 }}"
         - name: INCREMENTAL_INSTALL_DELAY_INCREMENT

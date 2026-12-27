@@ -72,6 +72,17 @@ operators:
 #     env:
 #     - name: DISABLE_DEFAULT_ARGOCD_INSTANCE
 #       value: "true"
+# EXAMPLE: only allow upgrades in this order, one step at a time (see Upgrade Chains in the README)
+# - channel: stable
+#   installPlanApproval: Manual
+#   name: external-secrets-operator
+#   source: community-operators
+#   sourceNamespace: openshift-marketplace
+#   csv: external-secrets-operator.v0.10.6
+#   upgradeChain:
+#   - external-secrets-operator.v0.10.5
+#   - external-secrets-operator.v0.10.6
+#   - external-secrets-operator.v0.10.7
 
 # configuration for control of OperatorGroups
 operatorGroups:

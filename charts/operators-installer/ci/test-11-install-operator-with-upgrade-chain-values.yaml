@@ -1,0 +1,24 @@
+approveManualInstallPlanViaHook: true
+
+installPlanApproverAndVerifyJobsImage: quay.io/openshift/origin-cli:4.15
+
+operatorGroups:
+- name: argocd-operator-11
+  createNamespace: true
+  targetOwnNamespace: false
+  otherTargetNamespaces:
+
+# first install, in the middle of the chain
+operators:
+- name: argocd-operator
+  channel: alpha
+  csv: argocd-operator.v0.16.0
+  installPlanApproval: Manual
+  source: operatorhubio-catalog
+  sourceNamespace: olm
+  namespace: argocd-operator-11
+  installPlanVerifierActiveDeadlineSeconds: 1200
+  upgradeChain:
+  - argocd-operator.v0.15.0
+  - argocd-operator.v0.16.0
+  - argocd-operator.v0.17.0
